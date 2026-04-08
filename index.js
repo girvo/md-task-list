@@ -21,6 +21,21 @@ if (!fs.existsSync(filePath)) {
 
 // ---------- Markdown parsing ----------
 
+function parseTableRow(line) {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|')) s = s.slice(0, -1);
+  return s.split('|').map((c) => c.trim());
+}
+
+function isTableSeparator(line) {
+  if (!line || !line.includes('|') && !line.includes('-')) return false;
+  if (!/^[\s|:\-]+$/.test(line)) return false;
+  const cells = parseTableRow(line);
+  if (cells.length === 0) return false;
+  return cells.every((c) => /^:?-+:?$/.test(c));
+}
+
 function parseMarkdown(text) {
   const lines = text.split('\n');
   const blocks = [];
@@ -91,6 +106,31 @@ function parseMarkdown(text) {
     if (h3) {
       flushPara();
       blocks.push({ type: 'h3', text: h3[1].trim(), sectionId: currentSectionId });
+      continue;
+    }
+
+    // GFM table: a line containing `|`, immediately followed by a separator row
+    if (raw.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+      flushPara();
+      const headers = parseTableRow(raw);
+      let j = i + 2;
+      const rows = [];
+      while (j < lines.length) {
+        const peek = lines[j];
+        if (/^\s*$/.test(peek)) break;
+        if (!peek.includes('|')) break;
+        if (/^(\s*)```/.test(peek)) break;
+        if (/^#{1,6}\s/.test(peek)) break;
+        rows.push(parseTableRow(peek));
+        j++;
+      }
+      blocks.push({
+        type: 'table',
+        headers,
+        rows,
+        sectionId: currentSectionId,
+      });
+      i = j - 1; // for-loop will increment past the last consumed row
       continue;
     }
 
@@ -419,6 +459,41 @@ const HTML = `<!doctype html>
     color: #cdd6f4;
     line-height: 1.45;
   }
+  table.md-table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 12px 0;
+    font-size: 13px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  table.md-table th,
+  table.md-table td {
+    border-bottom: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    padding: 6px 10px;
+    text-align: left;
+    vertical-align: top;
+  }
+  table.md-table th:last-child,
+  table.md-table td:last-child {
+    border-right: none;
+  }
+  table.md-table tbody tr:last-child td {
+    border-bottom: none;
+  }
+  table.md-table th {
+    background: var(--panel-2);
+    font-weight: 600;
+    color: var(--text);
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  table.md-table tbody tr:nth-child(even) td {
+    background: rgba(255, 255, 255, 0.015);
+  }
   code.inline {
     background: var(--panel-2);
     border-radius: 3px;
@@ -593,6 +668,31 @@ const HTML = `<!doctype html>
       pre.className = 'code';
       pre.textContent = b.text;
       return pre;
+    }
+    if (b.type === 'table') {
+      const tbl = document.createElement('table');
+      tbl.className = 'md-table';
+      const thead = document.createElement('thead');
+      const trh = document.createElement('tr');
+      for (const h of b.headers) {
+        const th = document.createElement('th');
+        th.innerHTML = inlineMd(h);
+        trh.appendChild(th);
+      }
+      thead.appendChild(trh);
+      tbl.appendChild(thead);
+      const tbody = document.createElement('tbody');
+      for (const row of b.rows) {
+        const tr = document.createElement('tr');
+        for (let ci = 0; ci < b.headers.length; ci++) {
+          const td = document.createElement('td');
+          td.innerHTML = inlineMd(row[ci] || '');
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+      tbl.appendChild(tbody);
+      return tbl;
     }
     if (b.type === 'task') {
       const div = document.createElement('div');
